@@ -11,7 +11,25 @@ the tool works offline right after `git clone` — no download needed.
 New subjects appear on the website as they are published — run menu
 **3 (Refresh data)** to get the newest data.
 
-## Install (Termux)
+## Help download results yourself (menu 4)
+
+Want to help check the departments that are not done yet? The
+`pending/` folder has one file per remaining department, each with
+`roll,reg` for every student. Pick a department, then for each
+student:
+
+1. Open https://result.nu.ac.bd/ in your phone browser, NEW RESULT
+   form, Honours 1st Year, Exam Year 2025, enter the roll + reg.
+2. In the tool, press **4** and type exactly what the portal sheet
+   shows: subject, REG/IRR/IMP, session, roll, reg, name, status,
+   and grades as `code:grade,code:grade,...`.
+3. The tool computes the GPA and saves the student into
+   `data/<subject>.txt`. Send that file to Muse — it will be
+   pushed to GitHub and appear on the website.
+
+Copy ONLY what the sheet shows. Never invent a grade. If the portal
+says "Registration not found", try again 2-3 times — the message is
+flaky and the same student is often found on retry.
 
 ```bash
 pkg install python git -y
