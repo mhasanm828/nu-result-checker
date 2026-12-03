@@ -1,0 +1,98 @@
+# NU Result Checker — Termux Tool
+
+Check NU Honours 1st Year 2025 results (Govt. B.M. College, Barishal)
+by Exam Roll + Registration No., right from Termux.
+
+Data comes from the results website:
+https://mhasanm828.github.io/bm-college-results-2025/
+The tool downloads the per-subject result files once and searches them
+offline. New subjects appear on the website as they are published —
+run menu **3 (Refresh data)** to get them.
+
+## Install (Termux)
+
+```bash
+pkg install python git -y
+git clone https://github.com/mhasanm828/nu-result-checker.git
+cd nu-result-checker
+python nu_result.py
+```
+
+## students.txt — the roll/reg list
+
+One student per line, comma-separated:
+
+```
+5057157,24223043888
+5056607,24222043535
+```
+
+Lines starting with `#` are ignored. You can also put just one number
+(a roll or a reg) on a line — the tool will try both.
+
+## Menu
+
+```
+1 = Check all from students.txt (batch — the main mode)
+2 = Single lookup (type roll,reg)
+3 = Refresh data (re-download all results)
+0 = Exit
+```
+
+## What a result looks like
+
+```
+============================================================
+            National University, Bangladesh
+     Bachelor Degree (Honours) Examination - 2025
+                  ONLINE RESULT SHEET
+============================================================
+Exam Roll      : 5057157
+Registration No: 24223043888
+Session        : 2024-25/REG
+Name of Student: PRINCE MAHAMUD
+College        : (1101) GOVT. B. M. COLLEGE, BARISHAL
+Subject        : 23 - MARKETING
+Exam Year      : 2025
+
+1st Year - Attempt 1 - Exam 2025 [PASSED]
+------------------------------------------------------------
+Code       Course Title                           Credit  Grade
+------------------------------------------------------------
+8212351    Principles of Marketing                4       B
+...
+------------------------------------------------------------
+GPA: 2.19   Status: Promoted
+============================================================
+```
+
+- **GPA** shown here is the **1st-year GPA** (mean of grade points over
+  graded papers; Absent papers excluded). It is not a CGPA — CGPA needs
+  all four years' results.
+- **Improvement (IMP)** students show only their improvement papers and a
+  **partial GPA**; their status is "Not shown" on the sheet.
+- **NOT FOUND** means the number is not in the downloaded data yet, or
+  the portal said "Registration not found". The NU portal is flaky —
+  the same student is often found on a retry, so refresh the data and
+  try again later.
+- Paper names are shown only where verified from the NU official
+  syllabus (Marketing + Economics). Any other paper code is shown with
+  its code only.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `nu_result.py` | The tool (Python 3, standard library only — no pip needed) |
+| `students.txt` | Your roll,reg list (edit this file) |
+| `data/` | Downloaded result files (created on first run) |
+
+## Update
+
+```bash
+cd termux
+git pull
+cd nu-result-checker
+python nu_result.py
+# then menu 3 to refresh the result data
+```
