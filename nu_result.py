@@ -1,49 +1,37 @@
 #!/usr/bin/env python3
-"""NU Result Checker — Termux tool by Md Hasan Mahmud.
+"""NU Result Checker — SIMPLE version, by Md Hasan Mahmud.
 
-Looks up NU Honours 1st Year 2025 results (Govt. B.M. College, Barishal)
-by Exam Roll + Registration No.
+ONE job only: download a department's results LIVE from the portal
+(result.nu.ac.bd) and save them as JSON into data/<subject>.json.
+Then send that JSON file to Muse — it goes on the website.
 
-Data source: https://mhasanm828.github.io/bm-college-results-2025/
-(per-subject results.json files). The repo also bundles ALL published
-subjects' data as .txt files in the data/ folder (same JSON content),
-so the tool works offline right after git clone — no download needed.
-New subjects appear on the website as they are published — run menu
-3 (Refresh data) to get the newest data.
-
-Usage:
-    python nu_result.py
-
-Menu:
-    1 = Check all students from students.txt (batch)
-    2 = Single lookup (type roll,reg)
-    3 = Refresh data (re-download all results.json)
-    4 = Save a result YOU checked on the portal (manual entry)
-    5 = Update ONE department (by number or name) + show status
-    6 = Push a FINISHED department to the website (needs GitHub token)
+Only 1 option:
+    1 = Download a department's results from the portal
     0 = Exit
 
-students.txt format — one student per line:
-    roll,reg
-    Example: 5057157,24223043888
-Lines starting with # are ignored. Blank lines are ignored.
+How it works:
+    Press 1, type the department number (example: 27 for Physics).
+    The tool reads that department's roll/reg list (already in the
+    pending/ folder), downloads each student from the portal, shows
+    the result and saves it as JSON right away. Run it again any
+    time — saved students are skipped, missed ones are retried.
 
-Python 3, standard library only — no pip packages needed.
 Terminal output is English only (Bangla renders broken in Termux).
+Python 3, standard library only — no pip packages needed.
 """
 
-import base64
+import html
 import json
 import os
 import re
 import sys
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
-SITE = "https://mhasanm828.github.io/bm-college-results-2025/"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
-STUDENTS_FILE = os.path.join(BASE_DIR, "students.txt")
 
 BANNER = r"""
 ============================================================
@@ -53,7 +41,7 @@ BANNER = r"""
  | |\  | |_| | |  _ <  __/\__ \ |_| | | |_  | |___| | | |  __/ (__|   <
  |_| \_|\___/  |_| \_\___||___/\__,_|_|\__|  \____|_| |_|\___|\___|_|\_\
 ============================================================
-        NU Honours 1st Year Result Checker — 2025
+        NU Honours 1st Year Result Checker — SIMPLE
             Govt. B.M. College, Barishal
 ============================================================"""
 
@@ -98,79 +86,6 @@ GRADE_POINTS = {
     "B-": 2.75, "C+": 2.50, "C": 2.25, "D": 2.00, "F": 0.00,
     "Fail": 0.00, "Absent": None,
 }
-
-
-def fetch_text(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        return resp.read().decode("utf-8")
-
-
-def refresh_data():
-    """Download index.html, find subject slugs, download each results.json."""
-    print("Downloading subject list from the website...")
-    try:
-        home = fetch_text(SITE + "index.html")
-    except (urllib.error.URLError, OSError) as e:
-        print("ERROR: could not reach the website: %s" % e)
-        print("Check internet and try again.")
-        return 0
-    slugs = sorted(set(re.findall(r'href="([a-z0-9-]+)/"', home)))
-    if not slugs:
-        print("ERROR: no subjects found on the website.")
-        return 0
-    os.makedirs(DATA_DIR, exist_ok=True)
-    ok = 0
-    for slug in slugs:
-        try:
-            text = fetch_text(SITE + slug + "/results.json")
-            data = json.loads(text)
-            with open(os.path.join(DATA_DIR, slug + ".json"), "w",
-                      encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False)
-            n = len(data.get("students", []))
-            print("  %-12s %d students" % (slug, n))
-            ok += 1
-        except (urllib.error.URLError, OSError, ValueError) as e:
-            print("  %-12s FAILED (%s)" % (slug, e))
-    print("Refreshed %d/%d subjects." % (ok, len(slugs)))
-    return ok
-
-
-def load_cache():
-    """Load all cached subjects. Returns (subjects, by_reg, by_roll).
-    Reads both .json (downloaded by Refresh) and .txt files bundled
-    in the repo's data/ folder (same JSON content, .txt extension)."""
-    subjects = []
-    by_reg = {}
-    by_roll = {}
-    if not os.path.isdir(DATA_DIR):
-        return subjects, by_reg, by_roll
-    for fname in sorted(os.listdir(DATA_DIR)):
-        if not fname.endswith((".json", ".txt")):
-            continue
-        try:
-            with open(os.path.join(DATA_DIR, fname), encoding="utf-8") as f:
-                data = json.load(f)
-        except (OSError, ValueError):
-            continue
-        subjects.append(data)
-        for st in data.get("students", []):
-            if st.get("reg"):
-                by_reg[str(st["reg"])] = (data, st)
-            if st.get("roll"):
-                by_roll[str(st["roll"])] = (data, st)
-    return subjects, by_reg, by_roll
-
-
-def ensure_data():
-    """Make sure data is cached; download on first run."""
-    subjects, by_reg, by_roll = load_cache()
-    if subjects:
-        return subjects, by_reg, by_roll
-    print("No result data yet — downloading for the first time...")
-    refresh_data()
-    return load_cache()
 
 
 def format_result(data, st):
@@ -233,14 +148,6 @@ def format_result(data, st):
     return "\n".join(lines)
 
 
-def find_student(by_reg, by_roll, roll, reg):
-    if reg and str(reg) in by_reg:
-        return by_reg[str(reg)]
-    if roll and str(roll) in by_roll:
-        return by_roll[str(roll)]
-    return None
-
-
 def parse_line(line):
     """Parse one students.txt line. Returns (roll, reg) or None."""
     line = line.strip()
@@ -253,70 +160,6 @@ def parse_line(line):
     if len(parts) == 1:
         return parts[0], parts[0]  # single number: try as roll and as reg
     return None
-
-
-def read_students_file():
-    entries = []
-    if not os.path.isfile(STUDENTS_FILE):
-        print("students.txt not found. Create it with one student per line:")
-        print("    roll,reg")
-        print("Example: 5057157,24223043888")
-        return entries
-    with open(STUDENTS_FILE, encoding="utf-8") as f:
-        for line in f:
-            parsed = parse_line(line)
-            if parsed:
-                entries.append(parsed)
-    return entries
-
-
-def check_batch():
-    entries = read_students_file()
-    if not entries:
-        print("No students in students.txt.")
-        print("Add lines like: 5057157,24223043888")
-        return
-    _, by_reg, by_roll = ensure_data()
-    found = 0
-    not_found = 0
-    for roll, reg in entries:
-        hit = find_student(by_reg, by_roll, roll, reg)
-        if hit is None:
-            print("=" * 60)
-            print("Roll: %s   Reg: %s" % (roll, reg))
-            print("NOT FOUND — no result for this roll/reg in the")
-            print("downloaded data. Try again later (portal is flaky).")
-            print("=" * 60)
-            not_found += 1
-        else:
-            data, st = hit
-            print(format_result(data, st))
-            found += 1
-        print("")
-    print("Checked %d | Found %d | Not found %d" % (len(entries), found, not_found))
-
-
-def check_single():
-    _, by_reg, by_roll = ensure_data()
-    raw = input("Enter roll,reg (example: 5057157,24223043888): ").strip()
-    if not raw:
-        print("Nothing entered.")
-        return
-    parsed = parse_line(raw)
-    if not parsed:
-        print("Could not read that. Use the format: roll,reg")
-        return
-    roll, reg = parsed
-    hit = find_student(by_reg, by_roll, roll, reg)
-    if hit is None:
-        print("=" * 60)
-        print("Roll: %s   Reg: %s" % (roll, reg))
-        print("NOT FOUND — no result for this roll/reg in the")
-        print("downloaded data. Try again later (portal is flaky).")
-        print("=" * 60)
-    else:
-        data, st = hit
-        print(format_result(data, st))
 
 
 # slug -> (English subject name, subject code)
@@ -363,7 +206,7 @@ def compute_gpa(grades):
 
 def load_subject_file(slug):
     """Load data/<slug>.txt (or .json) if it exists, else None."""
-    for ext in (".txt", ".json"):
+    for ext in (".json", ".txt"):
         path = os.path.join(DATA_DIR, slug + ext)
         if os.path.isfile(path):
             try:
@@ -376,101 +219,10 @@ def load_subject_file(slug):
 
 def save_subject_file(slug, data):
     os.makedirs(DATA_DIR, exist_ok=True)
-    path = os.path.join(DATA_DIR, slug + ".txt")
+    path = os.path.join(DATA_DIR, slug + ".json")
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=1)
     return path
-
-
-def add_manual():
-    """Menu 4 — save a result YOU checked on result.nu.ac.bd.
-
-    Workflow: check the student on the portal in your phone browser,
-    then type exactly what the sheet shows here. The tool computes the
-    GPA the same way as the website and saves the student into
-    data/<subject>.txt. Send that file to Muse to push it to GitHub.
-    NEVER invent a grade — copy only what the portal sheet shows.
-    """
-    print("Save a result you checked on the portal.")
-    print("Subjects: " + ", ".join(sorted(SUBJECTS)))
-    slug = input("Subject (example: sociology): ").strip().lower()
-    if slug not in SUBJECTS:
-        print("Unknown subject. Use one of: " + ", ".join(sorted(SUBJECTS)))
-        return
-    name_en, code = SUBJECTS[slug]
-    stype = input("Type: REG, IRR or IMP? ").strip().upper()
-    if stype not in ("REG", "IRR", "IMP"):
-        print("Type must be REG, IRR or IMP.")
-        return
-    session = input("Session year (example: 2024-25): ").strip()
-    if not session:
-        session = "2024-25"
-    roll = input("Exam Roll: ").strip()
-    reg = input("Registration No: ").strip()
-    name = input("Name exactly as on the sheet: ").strip()
-    if not (roll and reg and name):
-        print("Roll, Registration No and Name are all required.")
-        return
-    if stype == "IMP":
-        result = "Not shown"
-        print("IMP student: status is Not shown (improvement papers only).")
-    else:
-        result = input("Status (Promoted / Not Promoted / Conditional Promoted): ").strip()
-        if result not in ("Promoted", "Not Promoted", "Conditional Promoted"):
-            print("Status must be Promoted, Not Promoted or Conditional Promoted.")
-            return
-    raw = input("Grades as code:grade,code:grade (example: 8211571:C,8212059:B): ").strip()
-    grades = []
-    for part in raw.split(","):
-        part = part.strip()
-        if not part or ":" not in part:
-            continue
-        c, g = part.split(":", 1)
-        grades.append({"code": c.strip(), "grade": g.strip()})
-    if not grades:
-        print("No grades entered. Nothing saved.")
-        return
-    bad = [g["grade"] for g in grades if g["grade"] not in GRADE_POINTS]
-    if bad:
-        print("Unknown grade(s): %s. Use A+, A, A-, B+, B, B-, C+, C, D, Fail, Absent." % ", ".join(bad))
-        return
-    partial = (stype == "IMP")
-    gpa = compute_gpa(grades)
-    failed = [g["code"] for g in grades if g["grade"] == "Fail"]
-    absent = [g["code"] for g in grades if g["grade"] == "Absent"]
-    notes = ""
-    if partial:
-        notes = "IMP - improvement papers only; status not shown on sheet"
-    elif absent:
-        notes = "Absent: " + ",".join(absent)
-    data = load_subject_file(slug)
-    if data is None:
-        from datetime import date
-        data = {"meta": {"exam": "Honours Part-1 Examination 2025",
-                         "subject": "%s (%s)" % (name_en, code),
-                         "college": "Govt. B.M. College, Barishal (1101)",
-                         "total": TOTALS.get(slug, 0), "loaded": 0,
-                         "sample": False,
-                         "generated": date.today().isoformat(),
-                         "source": "result.nu.ac.bd"},
-                "students": []}
-    students = data.get("students", [])
-    # Replace the same roll if it is already saved, else append.
-    students = [s for s in students if str(s.get("roll")) != str(roll)]
-    student = {"sl": len(students) + 1, "roll": roll, "reg": reg,
-               "name": name, "session": "%s/%s" % (session, stype),
-               "result": result, "gpa": gpa, "partial": partial,
-               "failed": failed, "grades": grades, "notes": notes,
-               "error": ""}
-    students.append(student)
-    data["students"] = students
-    data["meta"]["loaded"] = len(students)
-    path = save_subject_file(slug, data)
-    print("")
-    print("SAVED to %s (%d students in this subject now)." % (path, len(students)))
-    print("Send this file to Muse and it will be pushed to GitHub.")
-    print("")
-    print(format_result(data, student))
 
 
 # Total students per subject, from the official roll sheets.
@@ -486,368 +238,343 @@ TOTALS = {
 CODE_TO_SLUG = {code: slug for slug, (name, code) in SUBJECTS.items()}
 
 
-def show_status():
-    """Table of all 21 departments: saved students vs roll-sheet total."""
-    subjects, _, _ = load_cache()
-    saved = {}
-    for data in subjects:
-        meta = data.get("meta", {})
-        subject = meta.get("subject", "?")
-        rolls = saved.setdefault(subject, set())
-        for st in data.get("students", []):
-            rolls.add(str(st.get("roll")))
-    print("")
-    print("DEPARTMENT STATUS (saved / total from roll sheet)")
-    print("-" * 60)
-    done = 0
-    for slug in sorted(SUBJECTS, key=lambda s: int(SUBJECTS[s][1])):
-        name_en, code = SUBJECTS[slug]
-        key = "%s (%s)" % (name_en, code)
-        n = len(saved.get(key, set()))
-        total = TOTALS.get(slug, 0)
-        mark = "DONE" if total and n >= total else ("..." if n else "-")
-        if total and n >= total:
-            done += 1
-        print("  %-28s %4d / %-4d %s" % (name_en, n, total, mark))
-    print("-" * 60)
-    print("Departments complete: %d / %d" % (done, len(SUBJECTS)))
-    print("")
+# --- Option 1: fetch results LIVE from the portal ---
+PORTAL_URL = "https://result.nu.ac.bd/"
+PORTAL_UA = ("Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 "
+             "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
+COURSE_VALUE = "Bachelor Degree (Honours) 1st Year"
 
 
-def update_subject():
-    """Menu 5 — update ONE department by its number or name.
-
-    Downloads that department's results from the website (if it is
-    published there) and saves it. Then shows the full status table,
-    so you can see which departments are done and which are left.
-    Your manually saved results (menu 4) are never deleted by this.
-    """
-    raw = input("Department number or name (example: 20 or sociology): ").strip().lower()
-    slug = None
-    if raw in SUBJECTS:
-        slug = raw
-    elif raw in CODE_TO_SLUG:
-        slug = CODE_TO_SLUG[raw]
-    if not slug:
-        print("Unknown department. Use the code number (10-36) or the")
-        print("name, for example: 20 or sociology.")
-        return
-    name_en, code = SUBJECTS[slug]
-    print("Updating %s (%s)..." % (name_en, code))
-    try:
-        text = fetch_text(SITE + slug + "/results.json")
-        data = json.loads(text)
-        n = len(data.get("students", []))
-        os.makedirs(DATA_DIR, exist_ok=True)
-        with open(os.path.join(DATA_DIR, slug + ".json"), "w",
-                  encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False)
-        print("Downloaded from the website: %d students." % n)
-    except (urllib.error.URLError, OSError, ValueError):
-        print("Not on the website yet (or no internet).")
-        print("Check it on the portal yourself and save with menu 4,")
-        print("or wait for it to be published on the website.")
-    local = load_subject_file(slug)
-    if local:
-        students = local.get("students", [])
-        prom = sum(1 for s in students if s.get("result") == "Promoted")
-        print("Saved on this phone: %d students (%d Promoted)." %
-              (len(students), prom))
-    else:
-        print("No saved data for this department yet.")
-    show_status()
-
-
-# --- Menu 6: push a finished department to the website ---
-SITE_REPO = "mhasanm828/bm-college-results-2025"
-TOKEN_FILE = os.path.join(BASE_DIR, ".github_token")
-TEMPLATE_FILE = os.path.join(BASE_DIR, "subject-template.html")
-
-# Bangla subject names, as used on the subject pages.
-SUBJECTS_BN = {
-    "marketing": "মার্কেটিং", "bangla": "বাংলা", "english": "ইংরেজি",
-    "accounting": "হিসাববিজ্ঞান", "management": "ব্যবস্থাপনা",
-    "economics": "অর্থনীতি", "social-work": "সমাজকর্ম",
-    "islamic-history": "ইসলামের ইতিহাস ও সংস্কৃতি",
-    "sociology": "সমাজবিজ্ঞান", "political-science": "রাষ্ট্রবিজ্ঞান",
-    "history": "ইতিহাস", "zoology": "প্রাণিবিদ্যা",
-    "soil-science": "মৃত্তিকা বিজ্ঞান", "philosophy": "দর্শন",
-    "botany": "উদ্ভিদবিদ্যা", "finance-banking": "ফিন্যান্স ও ব্যাংকিং",
-    "chemistry": "রসায়ন", "physics": "পদার্থবিদ্যা",
-    "islamic-studies": "ইসলামিক স্টাডিজ", "statistics": "পরিসংখ্যান",
-    "sanskrit": "সংস্কৃত",
-}
-# Exam centre, in Bangla, as shown on the subject page.
-# Only these three are known from the roll sheets; the rest show no centre.
-CENTRE_BN = {
-    "marketing": "কেন্দ্র: ১৬৩ — বরিশাল সরকারি মহিলা কলেজ, বরিশাল",
-    "economics": "কেন্দ্র: ১৬২ — সরকারি সৈয়দ হাতেম আলী কলেজ, বরিশাল",
-    "social-work": "কেন্দ্র: ১৬২ — সরকারি সৈয়দ হাতেম আলী কলেজ, বরিশাল",
-}
-TEMPLATE_CENTRE = "কেন্দ্র: ১৬৩ — বরিশাল সরকারি মহিলা কলেজ, বরিশাল"
-# Subject names exactly as on the roll sheets (home page cards).
-HOME_NAMES = {
-    "marketing": "MARKETING", "bangla": "BANGLA", "english": "ENGLISH",
-    "accounting": "ACCOUNTING", "management": "MANAGEMENT",
-    "economics": "ECONOMICS", "social-work": "SOCIAL WORK",
-    "islamic-history": "ISLAMIC HISTORY & CULTURE",
-    "sociology": "SOCIOLOGY", "political-science": "POLITICAL SCIENCE",
-    "history": "HISTORY", "zoology": "Zoology",
-    "soil-science": "Soil Science", "philosophy": "PHILOSOPHY",
-    "botany": "BOTANY", "finance-banking": "FINANCE & BANKING",
-    "chemistry": "Chemistry", "physics": "Physics",
-    "islamic-studies": "ISLAMIC STUDIES", "statistics": "Statistics",
-    "sanskrit": "SANSKRIT",
-}
-
-BN_DIGITS = str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯")
+def portal_get_form():
+    """GET the portal form page and read the form from the page itself.
+    Returns (action_url, fields dict, field order). No field names are
+    hardcoded — the tool learns them from the live page, so a small
+    portal change does not break it."""
+    req = urllib.request.Request(PORTAL_URL, headers={"User-Agent": PORTAL_UA})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        page = resp.read().decode("utf-8", errors="replace")
+    action = PORTAL_URL
+    m = re.search(r'<form[^>]*>', page, re.I)
+    if m:
+        am = re.search(r'action="([^"]*)"', m.group(0), re.I)
+        if am and am.group(1).strip():
+            action = am.group(1).strip()
+            if action.startswith("/"):
+                action = "https://result.nu.ac.bd" + action
+            elif not action.startswith("http"):
+                action = PORTAL_URL + action.lstrip("/")
+    fields = {}
+    order = []
+    # Keep document order across inputs and selects.
+    tags = []
+    for m in re.finditer(r'<input[^>]*>', page, re.I):
+        tags.append((m.start(), "input", m.group(0)))
+    for m in re.finditer(r'<select[^>]*\bname="([^"]+)"[^>]*>(.*?)</select>',
+                         page, re.I | re.S):
+        tags.append((m.start(), "select", m.group(0)))
+    tags.sort(key=lambda t: t[0])
+    for _, kind, tag in tags:
+        if kind == "input":
+            nm = re.search(r'\bname="([^"]+)"', tag, re.I)
+            if not nm:
+                continue
+            val = re.search(r'\bvalue="([^"]*)"', tag, re.I)
+            fields[nm.group(1)] = val.group(1) if val else ""
+            order.append(nm.group(1))
+        else:
+            nm = re.search(r'\bname="([^"]+)"', tag, re.I)
+            if not nm:
+                continue
+            opt = re.search(r'<option[^>]*\bvalue="([^"]*)"[^>]*\bselected\b',
+                            tag, re.I)
+            if not opt:
+                opt = re.search(r'<option[^>]*\bvalue="([^"]*)"', tag, re.I)
+            if nm.group(1) not in fields:
+                order.append(nm.group(1))
+            fields[nm.group(1)] = opt.group(1) if opt else ""
+    return action, fields, order
 
 
-def bn(n):
-    return str(n).translate(BN_DIGITS)
-
-
-def build_subject_page(slug, data):
-    """Build the subject page HTML from the template + this data.
-    Same replacements as the website publisher: Bangla title, centre,
-    subject line, partial-results note, embedded JSON."""
-    with open(TEMPLATE_FILE, encoding="utf-8") as f:
-        html = f.read()
-    bn_name = SUBJECTS_BN[slug]
-    code = SUBJECTS[slug][1]
-    html = html.replace("মার্কেটিং ১ম বর্ষ পরীক্ষা ২০২৫",
-                        "%s ১ম বর্ষ পরীক্ষা ২০২৫" % bn_name)
-    centre = CENTRE_BN.get(slug)
-    if centre is None:
-        html = html.replace(TEMPLATE_CENTRE + " &nbsp;|&nbsp; ", "")
-    elif centre != TEMPLATE_CENTRE:
-        html = html.replace(TEMPLATE_CENTRE, centre)
-    html = html.replace("বিষয়: মার্কেটিং (২৩)",
-                        "বিষয়: %s (%s)" % (bn_name, code))
-    loaded = len(data.get("students", []))
-    total = TOTALS.get(slug, 0)
-    if total and loaded < total:
-        note = ('<div style="background:#fdf3cd;color:#5c4a00;border:1px solid #e8d27a;'
-                'border-radius:10px;padding:10px 14px;margin:14px auto 0;max-width:960px;'
-                'font-size:.95rem">আংশিক ফলাফল — এখন পর্যন্ত %d/%d জনের '
-                'ফলাফল এসেছে; বাকি আসছে।</div>' % (loaded, total))
-        html = html.replace("</header>\n\n<div class=\"wrap\">",
-                            "</header>\n\n%s\n\n<div class=\"wrap\">" % note, 1)
-    json_str = json.dumps(data, indent=1, ensure_ascii=False)
-    html = re.sub(r'<script type="application/json" id="embedded-data">.*?</script>',
-                  '<script type="application/json" id="embedded-data">\n'
-                  + json_str + '\n</script>',
-                  html, flags=re.S, count=1)
-    return html, json_str
-
-
-def build_home_card(slug, loaded, total):
-    name_en, code = SUBJECTS[slug]
-    if loaded >= total:
-        badge = '<span class="live-badge">ফলাফল প্রস্তুত</span>'
-        count = "%s জন শিক্ষার্থী" % bn(total)
-    else:
-        badge = '<span class="soon-badge">আংশিক ফলাফল</span>'
-        count = "%s/%s জনের ফলাফল" % (bn(loaded), bn(total))
-    return ('<a class="card live" href="%s/">\n'
-            '      <div class="card-top"><span class="code">বিষয় %s</span>%s</div>\n'
-            '      <h2>%s</h2><p class="count">%s</p><p class="go">ফলাফল দেখুন →</p></a>'
-            % (slug, code, badge, HOME_NAMES[slug], count))
-
-
-def update_home_page(home_html, slug, loaded, total):
-    """Swap this subject's home-page card to the live version and fix
-    the 'subjects ready' counter. Returns the new HTML, or None if the
-    card pattern did not match (home page format changed)."""
-    code = SUBJECTS[slug][1]
-    card = build_home_card(slug, loaded, total)
-    pending = re.compile(
-        r'<div class="card">\s*'
-        r'<div class="card-top"><span class="code">বিষয় ' + re.escape(code) +
-        r'</span><span class="soon-badge">ফলাফল আসছে</span></div>\s*'
-        r'<h2>' + re.escape(HOME_NAMES[slug]) +
-        r'</h2><p class="count">[^<]*</p><p class="go dim">ফলাফল এখনো আনা হয়নি</p></div>',
-        re.S)
-    home_html, n = pending.subn(card, home_html, count=1)
-    if n == 0:
-        live = re.compile(r'<a class="card live" href="' + re.escape(slug) +
-                          r'/">.*?</a>', re.S)
-        home_html, n = live.subn(card, home_html, count=1)
-    if n == 0:
+def portal_map_fields(fields, order):
+    """Match the discovered fields to course / roll / reg / year.
+    Roll, reg and year are matched first (their names are specific);
+    course is what is left — a field named 'course', or exactly
+    'exam'. Falls back to the form's own order: course, roll, reg,
+    year."""
+    def find(*keys):
+        for name in order:
+            low = name.lower()
+            if any(k in low for k in keys):
+                return name
         return None
-    live_count = home_html.count('<a class="card live"')
-    home_html = re.sub(
-        r'(<div class="num">)[০-৯0-9]+(</div><div class="lbl">বিষয়ের ফলাফল এসেছে</div>)',
-        lambda m: m.group(1) + bn(live_count) + m.group(2),
-        home_html, count=1)
-    return home_html
+    roll = find("roll")
+    reg = find("reg")
+    year = find("year")
+    course = find("course")
+    if not course:
+        for name in order:
+            if name.lower() == "exam":
+                course = name
+                break
+    texts = [n for n in order if n != course]
+    if not roll and len(texts) > 0:
+        roll = texts[0]
+    if not reg and len(texts) > 1:
+        reg = texts[1]
+    if not year and len(texts) > 2:
+        year = texts[2]
+    return course, roll, reg, year
 
 
-def get_github_token():
-    """Read the saved token, or ask for it once and save it on this phone.
-    The token file stays here only — never share it, it can write to
-    your GitHub repos."""
-    if os.path.isfile(TOKEN_FILE):
-        with open(TOKEN_FILE, encoding="utf-8") as f:
-            token = f.read().strip()
-        if token:
-            return token
-    print("To push to the website, the tool needs your GitHub token.")
-    print("Create one: github.com -> your photo -> Settings ->")
-    print("Developer settings -> Personal access tokens (classic) ->")
-    print("Generate new token (classic) -> check 'repo' -> Generate ->")
-    print("copy the token (it starts with ghp_).")
-    print("The token is saved ONLY on this phone, in .github_token.")
-    print("Never share that file with anyone.")
-    token = input("Paste your GitHub token: ").strip()
-    if not token:
-        return None
-    with open(TOKEN_FILE, "w", encoding="utf-8") as f:
-        f.write(token)
-    return token
+def portal_submit(action, fields, course_f, roll_f, reg_f, year_f, roll, reg):
+    """POST one student to the portal. Returns the result page HTML."""
+    data = dict(fields)
+    if course_f:
+        data[course_f] = COURSE_VALUE
+    if roll_f:
+        data[roll_f] = roll
+    if reg_f:
+        data[reg_f] = reg
+    if year_f:
+        data[year_f] = "2025"
+    body = urllib.parse.urlencode(data).encode("utf-8")
+    req = urllib.request.Request(action, data=body, headers={
+        "User-Agent": PORTAL_UA,
+        "Content-Type": "application/x-www-form-urlencoded"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return resp.read().decode("utf-8", errors="replace")
 
 
-def gh_get_file(token, path):
-    """GET a file from the website repo. Returns (text, sha) or (None, None)."""
-    url = "https://api.github.com/repos/%s/contents/%s" % (SITE_REPO, path)
-    req = urllib.request.Request(url, headers={
-        "Accept": "application/vnd.github+json",
-        "Authorization": "Bearer " + token,
-        "User-Agent": "nu-result-checker"})
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            return None, None
-        raise
-    text = base64.b64decode(data["content"]).decode("utf-8")
-    return text, data.get("sha")
+def clean_cell(text):
+    text = re.sub(r'<[^>]+>', '', text)
+    text = html.unescape(text)
+    return re.sub(r'\s+', ' ', text).strip()
 
 
-def gh_put_file(token, path, content_bytes, message):
-    """Create or update a file in the website repo. Returns HTTP status."""
-    _, sha = gh_get_file(token, path)
-    url = "https://api.github.com/repos/%s/contents/%s" % (SITE_REPO, path)
-    body = {"message": message,
-            "content": base64.b64encode(content_bytes).decode(),
-            "branch": "main"}
-    if sha:
-        body["sha"] = sha
-    req = urllib.request.Request(url, data=json.dumps(body).encode(),
-                                 method="PUT", headers={
-                                     "Accept": "application/vnd.github+json",
-                                     "Authorization": "Bearer " + token,
-                                     "User-Agent": "nu-result-checker"})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        return resp.status
+def parse_result_html(page, roll, reg):
+    """Read a result sheet page. Returns a dict with name/result/grades,
+    or {"error": "..."} when the sheet could not be read.
+    The sheet has a 'Student Basic Info' table (Name / Result labels)
+    and a paper table with 'Course Code' and 'Letter Grade' columns."""
+    low = page.lower()
+    if "registraion not found" in low or "registration not found" in low:
+        return {"error": "Registration not found"}
+    cells = [clean_cell(c)
+             for c in re.findall(r'<t[dh][^>]*>(.*?)</t[dh]>', page, re.I | re.S)]
+    name = ""
+    result = ""
+    for i, c in enumerate(cells):
+        if c.lower() == "name" and i + 1 < len(cells):
+            name = cells[i + 1]
+        elif c.lower() == "result" and i + 1 < len(cells):
+            result = cells[i + 1]
+    grades = []
+    for m in re.finditer(r'<tr[^>]*>(.*?)</tr>', page, re.I | re.S):
+        row = [clean_cell(c)
+               for c in re.findall(r'<t[dh][^>]*>(.*?)</t[dh]>', m.group(1), re.I | re.S)]
+        if (len(row) >= 2 and re.fullmatch(r'\d{6,7}', row[0])
+                and row[1] in GRADE_POINTS):
+            grades.append({"code": row[0], "grade": row[1]})
+    if not name and not grades:
+        return {"error": "Could not read the result sheet"}
+    if not result:
+        result = "Not shown"
+    return {"name": name, "result": result, "grades": grades}
 
 
-def push_subject():
-    """Menu 6 — push a FINISHED department to the website.
+def infer_session(reg, is_imp):
+    """Session from the registration number: 24... = 2024-25, and so on.
+    Type is IMP when the sheet shows no result, else REG."""
+    m = re.match(r'(\d{2})', str(reg))
+    if m:
+        yy = int(m.group(1))
+        return "%d-%02d/%s" % (2000 + yy, (yy + 1) % 100,
+                               "IMP" if is_imp else "REG")
+    return "2024-25/IMP" if is_imp else "2024-25/REG"
 
-    You extract results one by one (menu 4 saves them into the same
-    JSON format as the website). When the department is done, this
-    option pushes 3 things to the website repo:
-      <slug>/results.json  (the data)
-      <slug>/index.html    (the subject page, built from the template)
-      index.html           (home page card turned live)
-    Then anyone can find the results on the website and in search.
-    Needs your GitHub token once (saved only on this phone)."""
-    raw = input("Department number or name (example: 20 or sociology): ").strip().lower()
-    slug = None
-    if raw in SUBJECTS:
-        slug = raw
-    elif raw in CODE_TO_SLUG:
-        slug = CODE_TO_SLUG[raw]
-    if not slug:
-        print("Unknown department. Use the code number (10-36) or the")
-        print("name, for example: 20 or sociology.")
-        return
-    name_en, code = SUBJECTS[slug]
-    data = load_subject_file(slug)
-    if data is None or not data.get("students"):
-        print("No saved data for %s yet. Save results with menu 4 first." % name_en)
-        return
-    students = data["students"]
-    loaded = len(students)
-    total = TOTALS.get(slug, 0)
-    print("%s (%s): %d students saved, total %d." % (name_en, code, loaded, total))
-    if total and loaded < total:
-        ans = input("Not complete yet (%d/%d). Push as partial anyway? (y/n): " % (loaded, total)).strip().lower()
-        if ans != "y":
-            print("Cancelled. Finish the department first, then push.")
-            return
-    token = get_github_token()
-    if not token:
-        print("No token given. Nothing pushed.")
-        return
-    # Validate the token before pushing anything.
-    try:
-        _, _ = gh_get_file(token, "index.html")
-    except urllib.error.HTTPError as e:
-        print("GitHub said %s — the token is wrong or has no access." % e.code)
-        print("Deleting the saved token. Run menu 6 again with a new one.")
+
+def read_pending_list(slug):
+    """Roll/reg list for a department, already in the repo.
+    Lines: roll,reg  or  roll,reg,session. Returns [(roll, reg, session)]."""
+    path = os.path.join(BASE_DIR, "pending", slug + ".txt")
+    entries = []
+    if not os.path.isfile(path):
+        return entries
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = [p.strip() for p in line.split(",")]
+            parts = [p for p in parts if p]
+            if len(parts) >= 3:
+                entries.append((parts[0], parts[1], parts[2]))
+            elif len(parts) == 2:
+                entries.append((parts[0], parts[1], None))
+    return entries
+
+
+def read_pasted_lines():
+    """Paste roll,reg lines, empty line to finish."""
+    print("Paste roll,reg lines (one per line). Empty line when done:")
+    entries = []
+    while True:
         try:
-            os.remove(TOKEN_FILE)
-        except OSError:
-            pass
-        return
-    except (urllib.error.URLError, OSError) as e:
-        print("Could not reach GitHub: %s" % e)
-        return
-    # Fix the meta so the website shows the right totals.
+            line = input()
+        except EOFError:
+            break
+        if not line.strip():
+            break
+        parsed = parse_line(line)
+        if parsed:
+            entries.append((parsed[0], parsed[1], None))
+    return entries
+
+
+def new_subject_meta(slug):
     from datetime import date
-    data["meta"]["total"] = total
-    data["meta"]["loaded"] = loaded
-    data["meta"]["subject"] = "%s (%s)" % (name_en, code)
-    data["meta"]["generated"] = date.today().isoformat()
-    data["meta"]["source"] = "result.nu.ac.bd"
-    data["meta"]["sample"] = False
-    save_subject_file(slug, data)
-    html, json_str = build_subject_page(slug, data)
-    print("Pushing %s to the website..." % name_en)
+    name_en, code = SUBJECTS[slug]
+    return {"exam": "Honours Part-1 Examination 2025",
+            "subject": "%s (%s)" % (name_en, code),
+            "college": "Govt. B.M. College, Barishal (1101)",
+            "total": TOTALS.get(slug, 0), "loaded": 0,
+            "sample": False,
+            "generated": date.today().isoformat(),
+            "source": "result.nu.ac.bd"}
+
+
+def fetch_results():
+    """Option 1 — fetch a department's results LIVE from the portal.
+
+    Type the department number or name. The tool reads that
+    department's roll/reg list (pending/<slug>.txt, already in the
+    repo), fetches each student from result.nu.ac.bd, shows the
+    result and saves it into data/<slug>.txt. Run it again any time
+    to pick up students it missed — already-saved students are
+    skipped, and 'not found' students are retried.
+    """
+    raw = input("Department number or name (example: 27 or physics): ").strip().lower()
+    slug = None
+    if raw in SUBJECTS:
+        slug = raw
+    elif raw in CODE_TO_SLUG:
+        slug = CODE_TO_SLUG[raw]
+    if not slug:
+        print("Unknown department. Use the code number (10-36) or the")
+        print("name, for example: 27 or physics.")
+        return
+    name_en, code = SUBJECTS[slug]
+    total = TOTALS.get(slug, 0)
+    data = load_subject_file(slug)
+    saved = {}
+    if data:
+        for s in data.get("students", []):
+            if not s.get("error"):
+                saved[str(s.get("roll"))] = True
+    if total and len(saved) >= total:
+        print("%s is already complete (%d/%d)." % (name_en, len(saved), total))
+        print("Send data/%s.json to Muse and it will go on the website." % slug)
+        return
+    entries = read_pending_list(slug)
+    if not entries:
+        print("No roll list for %s in this tool." % name_en)
+        entries = read_pasted_lines()
+    if not entries:
+        print("Nothing to fetch.")
+        return
+    print("Connecting to result.nu.ac.bd ...")
     try:
-        st1 = gh_put_file(token, "%s/results.json" % slug,
-                          json_str.encode("utf-8"),
-                          "Update %s results: %d/%d" % (slug, loaded, total))
-        st2 = gh_put_file(token, "%s/index.html" % slug,
-                          html.encode("utf-8"),
-                          "Update %s page: %d/%d" % (slug, loaded, total))
-        print("  %s/results.json: %s" % (slug, st1))
-        print("  %s/index.html: %s" % (slug, st2))
-        home_html, _ = gh_get_file(token, "index.html")
-        if home_html is not None:
-            new_home = update_home_page(home_html, slug, loaded, total)
-            if new_home is not None:
-                st3 = gh_put_file(token, "index.html",
-                                  new_home.encode("utf-8"),
-                                  "Update home page")
-                print("  index.html (home): %s" % st3)
-            else:
-                print("  Home page card pattern did not match — home page")
-                print("  left unchanged. Tell Muse and it will fix the card.")
-        print("")
-        print("DONE. Live in about a minute at:")
-        print("  https://mhasanm828.github.io/bm-college-results-2025/%s/" % slug)
-        print("Search page finds it too, once the home card is live.")
-    except urllib.error.HTTPError as e:
-        print("GitHub push failed: %s" % e)
-        print("Nothing was changed on the website. Check the token and")
-        print("your internet, then try again.")
+        action, fields, order = portal_get_form()
     except (urllib.error.URLError, OSError) as e:
-        print("Could not reach GitHub: %s" % e)
+        print("Could not reach the portal: %s" % e)
+        print("Check internet and try again. Nothing was saved.")
+        return
+    course_f, roll_f, reg_f, year_f = portal_map_fields(fields, order)
+    if not (roll_f and reg_f):
+        print("Could not understand the portal form (it may have changed).")
+        print("Tell Muse — the form layout needs a fix.")
+        return
+    if data is None:
+        data = {"meta": new_subject_meta(slug), "students": []}
+    students = [s for s in data.get("students", []) if not s.get("error")]
+    data["students"] = students
+    todo = [(r, g, s) for (r, g, s) in entries if str(r) not in saved]
+    print("%s (%s): %d students to fetch (%d already saved)." %
+          (name_en, code, len(todo), len(saved)))
+    done = 0
+    failed = 0
+    for roll, reg, session in todo:
+        try:
+            page = portal_submit(action, fields, course_f, roll_f, reg_f,
+                                 year_f, roll, reg)
+            parsed = parse_result_html(page, roll, reg)
+        except (urllib.error.URLError, OSError) as e:
+            print("%s: network error (%s) — stopping. Saved so far is kept."
+                  % (roll, e))
+            break
+        if parsed.get("error") == "Registration not found":
+            # The portal is flaky — one retry before giving up.
+            time.sleep(2)
+            try:
+                page = portal_submit(action, fields, course_f, roll_f,
+                                     reg_f, year_f, roll, reg)
+                parsed = parse_result_html(page, roll, reg)
+            except (urllib.error.URLError, OSError):
+                pass
+        if "error" in parsed:
+            student = {"sl": len(students) + 1, "roll": roll, "reg": reg,
+                       "name": "", "session": session or infer_session(reg, False),
+                       "result": "Registration not found", "gpa": None,
+                       "partial": False, "failed": [], "grades": [],
+                       "notes": "portal: Registration not found",
+                       "error": "Registration not found"}
+            students.append(student)
+            data["students"] = students
+            save_subject_file(slug, data)
+            print("%s: NOT FOUND (will retry next run)" % roll)
+            failed += 1
+            time.sleep(1)
+            continue
+        is_imp = (parsed["result"] == "Not shown")
+        session_val = session or infer_session(reg, is_imp)
+        grades = parsed["grades"]
+        gpa = compute_gpa(grades)
+        failed_codes = [g["code"] for g in grades if g["grade"] == "Fail"]
+        absent = [g["code"] for g in grades if g["grade"] == "Absent"]
+        notes = ""
+        if is_imp:
+            notes = "IMP - improvement papers only; status not shown on sheet"
+        elif parsed["result"] == "Reported":
+            notes = "status Reported; no paper table on sheet"
+        elif absent:
+            notes = "Absent: " + ",".join(absent)
+        student = {"sl": len(students) + 1, "roll": roll, "reg": reg,
+                   "name": parsed["name"], "session": session_val,
+                   "result": parsed["result"], "gpa": gpa,
+                   "partial": is_imp, "failed": failed_codes,
+                   "grades": grades, "notes": notes, "error": ""}
+        students.append(student)
+        data["students"] = students
+        data["meta"]["loaded"] = len([s for s in students if not s.get("error")])
+        save_subject_file(slug, data)
+        gpa_txt = ("%.2f" % gpa) if gpa is not None else "-"
+        print("%s %s: %s  GPA %s" % (roll, parsed["name"], parsed["result"], gpa_txt))
+        done += 1
+        time.sleep(1)
+    print("")
+    print("Done: %d fetched, %d not found, %d already saved." %
+          (done, failed, len(saved)))
+    print("Saved in data/%s.json — %d students now." %
+          (slug, len([s for s in students if not s.get("error")])))
+    if total:
+        print("Progress: %d/%d for %s." %
+              (len([s for s in students if not s.get("error")]), total, name_en))
 
 
 def show_menu():
     print("")
-    print("MENU")
-    print("  1 = Check all from students.txt (batch)")
-    print("  2 = Single lookup (type roll,reg)")
-    print("  3 = Refresh data (re-download all results)")
-    print("  4 = Save a result YOU checked on the portal")
-    print("  5 = Update ONE department (number or name) + status")
-    print("  6 = Push a FINISHED department to the website")
+    print("MENU — only 1 option")
+    print("  1 = Download a department's results (JSON save)")
     print("  0 = Exit")
     print("")
 
@@ -862,20 +589,12 @@ def main():
             print("\nGoodbye.")
             break
         if choice == "1":
-            check_batch()
-        elif choice == "2":
-            check_single()
-        elif choice == "3":
-            refresh_data()
-        elif choice == "4":
-            add_manual()
-        elif choice == "5":
-            update_subject()
+            fetch_results()
         elif choice == "0":
             print("Goodbye.")
             break
         else:
-            print("Wrong choice. Enter 1, 2, 3, 4, 5 or 0.")
+            print("Wrong choice. Enter 1 or 0.")
 
 
 if __name__ == "__main__":
