@@ -19,6 +19,7 @@ Menu:
     2 = Single lookup (type roll,reg)
     3 = Refresh data (re-download all results.json)
     4 = Save a result YOU checked on the portal (manual entry)
+    5 = Update ONE department (by number or name) + show status
     0 = Exit
 
 students.txt format — one student per line:
@@ -469,6 +470,91 @@ def add_manual():
     print(format_result(data, student))
 
 
+# Total students per subject, from the official roll sheets.
+TOTALS = {
+    "marketing": 189, "bangla": 230, "english": 305, "accounting": 580,
+    "management": 577, "economics": 551, "social-work": 442,
+    "islamic-history": 360, "sociology": 357, "political-science": 335,
+    "history": 300, "zoology": 294, "soil-science": 268,
+    "philosophy": 268, "botany": 249, "finance-banking": 235,
+    "chemistry": 234, "physics": 201, "islamic-studies": 152,
+    "statistics": 139, "sanskrit": 31,
+}
+CODE_TO_SLUG = {code: slug for slug, (name, code) in SUBJECTS.items()}
+
+
+def show_status():
+    """Table of all 21 departments: saved students vs roll-sheet total."""
+    subjects, _, _ = load_cache()
+    saved = {}
+    for data in subjects:
+        meta = data.get("meta", {})
+        subject = meta.get("subject", "?")
+        rolls = saved.setdefault(subject, set())
+        for st in data.get("students", []):
+            rolls.add(str(st.get("roll")))
+    print("")
+    print("DEPARTMENT STATUS (saved / total from roll sheet)")
+    print("-" * 60)
+    done = 0
+    for slug in sorted(SUBJECTS, key=lambda s: int(SUBJECTS[s][1])):
+        name_en, code = SUBJECTS[slug]
+        key = "%s (%s)" % (name_en, code)
+        n = len(saved.get(key, set()))
+        total = TOTALS.get(slug, 0)
+        mark = "DONE" if total and n >= total else ("..." if n else "-")
+        if total and n >= total:
+            done += 1
+        print("  %-28s %4d / %-4d %s" % (name_en, n, total, mark))
+    print("-" * 60)
+    print("Departments complete: %d / %d" % (done, len(SUBJECTS)))
+    print("")
+
+
+def update_subject():
+    """Menu 5 — update ONE department by its number or name.
+
+    Downloads that department's results from the website (if it is
+    published there) and saves it. Then shows the full status table,
+    so you can see which departments are done and which are left.
+    Your manually saved results (menu 4) are never deleted by this.
+    """
+    raw = input("Department number or name (example: 20 or sociology): ").strip().lower()
+    slug = None
+    if raw in SUBJECTS:
+        slug = raw
+    elif raw in CODE_TO_SLUG:
+        slug = CODE_TO_SLUG[raw]
+    if not slug:
+        print("Unknown department. Use the code number (10-36) or the")
+        print("name, for example: 20 or sociology.")
+        return
+    name_en, code = SUBJECTS[slug]
+    print("Updating %s (%s)..." % (name_en, code))
+    try:
+        text = fetch_text(SITE + slug + "/results.json")
+        data = json.loads(text)
+        n = len(data.get("students", []))
+        os.makedirs(DATA_DIR, exist_ok=True)
+        with open(os.path.join(DATA_DIR, slug + ".json"), "w",
+                  encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        print("Downloaded from the website: %d students." % n)
+    except (urllib.error.URLError, OSError, ValueError):
+        print("Not on the website yet (or no internet).")
+        print("Check it on the portal yourself and save with menu 4,")
+        print("or wait for it to be published on the website.")
+    local = load_subject_file(slug)
+    if local:
+        students = local.get("students", [])
+        prom = sum(1 for s in students if s.get("result") == "Promoted")
+        print("Saved on this phone: %d students (%d Promoted)." %
+              (len(students), prom))
+    else:
+        print("No saved data for this department yet.")
+    show_status()
+
+
 def show_menu():
     print("")
     print("MENU")
@@ -476,6 +562,7 @@ def show_menu():
     print("  2 = Single lookup (type roll,reg)")
     print("  3 = Refresh data (re-download all results)")
     print("  4 = Save a result YOU checked on the portal")
+    print("  5 = Update ONE department (number or name) + status")
     print("  0 = Exit")
     print("")
 
@@ -497,11 +584,13 @@ def main():
             refresh_data()
         elif choice == "4":
             add_manual()
+        elif choice == "5":
+            update_subject()
         elif choice == "0":
             print("Goodbye.")
             break
         else:
-            print("Wrong choice. Enter 1, 2, 3, 4 or 0.")
+            print("Wrong choice. Enter 1, 2, 3, 4, 5 or 0.")
 
 
 if __name__ == "__main__":
