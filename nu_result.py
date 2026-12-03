@@ -20,6 +20,7 @@ Menu:
     3 = Refresh data (re-download all results.json)
     4 = Save a result YOU checked on the portal (manual entry)
     5 = Update ONE department (by number or name) + show status
+    6 = Push a FINISHED department to the website (needs GitHub token)
     0 = Exit
 
 students.txt format — one student per line:
@@ -31,6 +32,7 @@ Python 3, standard library only — no pip packages needed.
 Terminal output is English only (Bangla renders broken in Termux).
 """
 
+import base64
 import json
 import os
 import re
@@ -447,7 +449,8 @@ def add_manual():
         data = {"meta": {"exam": "Honours Part-1 Examination 2025",
                          "subject": "%s (%s)" % (name_en, code),
                          "college": "Govt. B.M. College, Barishal (1101)",
-                         "total": 0, "loaded": 0, "sample": False,
+                         "total": TOTALS.get(slug, 0), "loaded": 0,
+                         "sample": False,
                          "generated": date.today().isoformat(),
                          "source": "result.nu.ac.bd"},
                 "students": []}
@@ -555,6 +558,287 @@ def update_subject():
     show_status()
 
 
+# --- Menu 6: push a finished department to the website ---
+SITE_REPO = "mhasanm828/bm-college-results-2025"
+TOKEN_FILE = os.path.join(BASE_DIR, ".github_token")
+TEMPLATE_FILE = os.path.join(BASE_DIR, "subject-template.html")
+
+# Bangla subject names, as used on the subject pages.
+SUBJECTS_BN = {
+    "marketing": "মার্কেটিং", "bangla": "বাংলা", "english": "ইংরেজি",
+    "accounting": "হিসাববিজ্ঞান", "management": "ব্যবস্থাপনা",
+    "economics": "অর্থনীতি", "social-work": "সমাজকর্ম",
+    "islamic-history": "ইসলামের ইতিহাস ও সংস্কৃতি",
+    "sociology": "সমাজবিজ্ঞান", "political-science": "রাষ্ট্রবিজ্ঞান",
+    "history": "ইতিহাস", "zoology": "প্রাণিবিদ্যা",
+    "soil-science": "মৃত্তিকা বিজ্ঞান", "philosophy": "দর্শন",
+    "botany": "উদ্ভিদবিদ্যা", "finance-banking": "ফিন্যান্স ও ব্যাংকিং",
+    "chemistry": "রসায়ন", "physics": "পদার্থবিদ্যা",
+    "islamic-studies": "ইসলামিক স্টাডিজ", "statistics": "পরিসংখ্যান",
+    "sanskrit": "সংস্কৃত",
+}
+# Exam centre, in Bangla, as shown on the subject page.
+# Only these three are known from the roll sheets; the rest show no centre.
+CENTRE_BN = {
+    "marketing": "কেন্দ্র: ১৬৩ — বরিশাল সরকারি মহিলা কলেজ, বরিশাল",
+    "economics": "কেন্দ্র: ১৬২ — সরকারি সৈয়দ হাতেম আলী কলেজ, বরিশাল",
+    "social-work": "কেন্দ্র: ১৬২ — সরকারি সৈয়দ হাতেম আলী কলেজ, বরিশাল",
+}
+TEMPLATE_CENTRE = "কেন্দ্র: ১৬৩ — বরিশাল সরকারি মহিলা কলেজ, বরিশাল"
+# Subject names exactly as on the roll sheets (home page cards).
+HOME_NAMES = {
+    "marketing": "MARKETING", "bangla": "BANGLA", "english": "ENGLISH",
+    "accounting": "ACCOUNTING", "management": "MANAGEMENT",
+    "economics": "ECONOMICS", "social-work": "SOCIAL WORK",
+    "islamic-history": "ISLAMIC HISTORY & CULTURE",
+    "sociology": "SOCIOLOGY", "political-science": "POLITICAL SCIENCE",
+    "history": "HISTORY", "zoology": "Zoology",
+    "soil-science": "Soil Science", "philosophy": "PHILOSOPHY",
+    "botany": "BOTANY", "finance-banking": "FINANCE & BANKING",
+    "chemistry": "Chemistry", "physics": "Physics",
+    "islamic-studies": "ISLAMIC STUDIES", "statistics": "Statistics",
+    "sanskrit": "SANSKRIT",
+}
+
+BN_DIGITS = str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯")
+
+
+def bn(n):
+    return str(n).translate(BN_DIGITS)
+
+
+def build_subject_page(slug, data):
+    """Build the subject page HTML from the template + this data.
+    Same replacements as the website publisher: Bangla title, centre,
+    subject line, partial-results note, embedded JSON."""
+    with open(TEMPLATE_FILE, encoding="utf-8") as f:
+        html = f.read()
+    bn_name = SUBJECTS_BN[slug]
+    code = SUBJECTS[slug][1]
+    html = html.replace("মার্কেটিং ১ম বর্ষ পরীক্ষা ২০২৫",
+                        "%s ১ম বর্ষ পরীক্ষা ২০২৫" % bn_name)
+    centre = CENTRE_BN.get(slug)
+    if centre is None:
+        html = html.replace(TEMPLATE_CENTRE + " &nbsp;|&nbsp; ", "")
+    elif centre != TEMPLATE_CENTRE:
+        html = html.replace(TEMPLATE_CENTRE, centre)
+    html = html.replace("বিষয়: মার্কেটিং (২৩)",
+                        "বিষয়: %s (%s)" % (bn_name, code))
+    loaded = len(data.get("students", []))
+    total = TOTALS.get(slug, 0)
+    if total and loaded < total:
+        note = ('<div style="background:#fdf3cd;color:#5c4a00;border:1px solid #e8d27a;'
+                'border-radius:10px;padding:10px 14px;margin:14px auto 0;max-width:960px;'
+                'font-size:.95rem">আংশিক ফলাফল — এখন পর্যন্ত %d/%d জনের '
+                'ফলাফল এসেছে; বাকি আসছে।</div>' % (loaded, total))
+        html = html.replace("</header>\n\n<div class=\"wrap\">",
+                            "</header>\n\n%s\n\n<div class=\"wrap\">" % note, 1)
+    json_str = json.dumps(data, indent=1, ensure_ascii=False)
+    html = re.sub(r'<script type="application/json" id="embedded-data">.*?</script>',
+                  '<script type="application/json" id="embedded-data">\n'
+                  + json_str + '\n</script>',
+                  html, flags=re.S, count=1)
+    return html, json_str
+
+
+def build_home_card(slug, loaded, total):
+    name_en, code = SUBJECTS[slug]
+    if loaded >= total:
+        badge = '<span class="live-badge">ফলাফল প্রস্তুত</span>'
+        count = "%s জন শিক্ষার্থী" % bn(total)
+    else:
+        badge = '<span class="soon-badge">আংশিক ফলাফল</span>'
+        count = "%s/%s জনের ফলাফল" % (bn(loaded), bn(total))
+    return ('<a class="card live" href="%s/">\n'
+            '      <div class="card-top"><span class="code">বিষয় %s</span>%s</div>\n'
+            '      <h2>%s</h2><p class="count">%s</p><p class="go">ফলাফল দেখুন →</p></a>'
+            % (slug, code, badge, HOME_NAMES[slug], count))
+
+
+def update_home_page(home_html, slug, loaded, total):
+    """Swap this subject's home-page card to the live version and fix
+    the 'subjects ready' counter. Returns the new HTML, or None if the
+    card pattern did not match (home page format changed)."""
+    code = SUBJECTS[slug][1]
+    card = build_home_card(slug, loaded, total)
+    pending = re.compile(
+        r'<div class="card">\s*'
+        r'<div class="card-top"><span class="code">বিষয় ' + re.escape(code) +
+        r'</span><span class="soon-badge">ফলাফল আসছে</span></div>\s*'
+        r'<h2>' + re.escape(HOME_NAMES[slug]) +
+        r'</h2><p class="count">[^<]*</p><p class="go dim">ফলাফল এখনো আনা হয়নি</p></div>',
+        re.S)
+    home_html, n = pending.subn(card, home_html, count=1)
+    if n == 0:
+        live = re.compile(r'<a class="card live" href="' + re.escape(slug) +
+                          r'/">.*?</a>', re.S)
+        home_html, n = live.subn(card, home_html, count=1)
+    if n == 0:
+        return None
+    live_count = home_html.count('<a class="card live"')
+    home_html = re.sub(
+        r'(<div class="num">)[০-৯0-9]+(</div><div class="lbl">বিষয়ের ফলাফল এসেছে</div>)',
+        lambda m: m.group(1) + bn(live_count) + m.group(2),
+        home_html, count=1)
+    return home_html
+
+
+def get_github_token():
+    """Read the saved token, or ask for it once and save it on this phone.
+    The token file stays here only — never share it, it can write to
+    your GitHub repos."""
+    if os.path.isfile(TOKEN_FILE):
+        with open(TOKEN_FILE, encoding="utf-8") as f:
+            token = f.read().strip()
+        if token:
+            return token
+    print("To push to the website, the tool needs your GitHub token.")
+    print("Create one: github.com -> your photo -> Settings ->")
+    print("Developer settings -> Personal access tokens (classic) ->")
+    print("Generate new token (classic) -> check 'repo' -> Generate ->")
+    print("copy the token (it starts with ghp_).")
+    print("The token is saved ONLY on this phone, in .github_token.")
+    print("Never share that file with anyone.")
+    token = input("Paste your GitHub token: ").strip()
+    if not token:
+        return None
+    with open(TOKEN_FILE, "w", encoding="utf-8") as f:
+        f.write(token)
+    return token
+
+
+def gh_get_file(token, path):
+    """GET a file from the website repo. Returns (text, sha) or (None, None)."""
+    url = "https://api.github.com/repos/%s/contents/%s" % (SITE_REPO, path)
+    req = urllib.request.Request(url, headers={
+        "Accept": "application/vnd.github+json",
+        "Authorization": "Bearer " + token,
+        "User-Agent": "nu-result-checker"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None, None
+        raise
+    text = base64.b64decode(data["content"]).decode("utf-8")
+    return text, data.get("sha")
+
+
+def gh_put_file(token, path, content_bytes, message):
+    """Create or update a file in the website repo. Returns HTTP status."""
+    _, sha = gh_get_file(token, path)
+    url = "https://api.github.com/repos/%s/contents/%s" % (SITE_REPO, path)
+    body = {"message": message,
+            "content": base64.b64encode(content_bytes).decode(),
+            "branch": "main"}
+    if sha:
+        body["sha"] = sha
+    req = urllib.request.Request(url, data=json.dumps(body).encode(),
+                                 method="PUT", headers={
+                                     "Accept": "application/vnd.github+json",
+                                     "Authorization": "Bearer " + token,
+                                     "User-Agent": "nu-result-checker"})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return resp.status
+
+
+def push_subject():
+    """Menu 6 — push a FINISHED department to the website.
+
+    You extract results one by one (menu 4 saves them into the same
+    JSON format as the website). When the department is done, this
+    option pushes 3 things to the website repo:
+      <slug>/results.json  (the data)
+      <slug>/index.html    (the subject page, built from the template)
+      index.html           (home page card turned live)
+    Then anyone can find the results on the website and in search.
+    Needs your GitHub token once (saved only on this phone)."""
+    raw = input("Department number or name (example: 20 or sociology): ").strip().lower()
+    slug = None
+    if raw in SUBJECTS:
+        slug = raw
+    elif raw in CODE_TO_SLUG:
+        slug = CODE_TO_SLUG[raw]
+    if not slug:
+        print("Unknown department. Use the code number (10-36) or the")
+        print("name, for example: 20 or sociology.")
+        return
+    name_en, code = SUBJECTS[slug]
+    data = load_subject_file(slug)
+    if data is None or not data.get("students"):
+        print("No saved data for %s yet. Save results with menu 4 first." % name_en)
+        return
+    students = data["students"]
+    loaded = len(students)
+    total = TOTALS.get(slug, 0)
+    print("%s (%s): %d students saved, total %d." % (name_en, code, loaded, total))
+    if total and loaded < total:
+        ans = input("Not complete yet (%d/%d). Push as partial anyway? (y/n): " % (loaded, total)).strip().lower()
+        if ans != "y":
+            print("Cancelled. Finish the department first, then push.")
+            return
+    token = get_github_token()
+    if not token:
+        print("No token given. Nothing pushed.")
+        return
+    # Validate the token before pushing anything.
+    try:
+        _, _ = gh_get_file(token, "index.html")
+    except urllib.error.HTTPError as e:
+        print("GitHub said %s — the token is wrong or has no access." % e.code)
+        print("Deleting the saved token. Run menu 6 again with a new one.")
+        try:
+            os.remove(TOKEN_FILE)
+        except OSError:
+            pass
+        return
+    except (urllib.error.URLError, OSError) as e:
+        print("Could not reach GitHub: %s" % e)
+        return
+    # Fix the meta so the website shows the right totals.
+    from datetime import date
+    data["meta"]["total"] = total
+    data["meta"]["loaded"] = loaded
+    data["meta"]["subject"] = "%s (%s)" % (name_en, code)
+    data["meta"]["generated"] = date.today().isoformat()
+    data["meta"]["source"] = "result.nu.ac.bd"
+    data["meta"]["sample"] = False
+    save_subject_file(slug, data)
+    html, json_str = build_subject_page(slug, data)
+    print("Pushing %s to the website..." % name_en)
+    try:
+        st1 = gh_put_file(token, "%s/results.json" % slug,
+                          json_str.encode("utf-8"),
+                          "Update %s results: %d/%d" % (slug, loaded, total))
+        st2 = gh_put_file(token, "%s/index.html" % slug,
+                          html.encode("utf-8"),
+                          "Update %s page: %d/%d" % (slug, loaded, total))
+        print("  %s/results.json: %s" % (slug, st1))
+        print("  %s/index.html: %s" % (slug, st2))
+        home_html, _ = gh_get_file(token, "index.html")
+        if home_html is not None:
+            new_home = update_home_page(home_html, slug, loaded, total)
+            if new_home is not None:
+                st3 = gh_put_file(token, "index.html",
+                                  new_home.encode("utf-8"),
+                                  "Update home page")
+                print("  index.html (home): %s" % st3)
+            else:
+                print("  Home page card pattern did not match — home page")
+                print("  left unchanged. Tell Muse and it will fix the card.")
+        print("")
+        print("DONE. Live in about a minute at:")
+        print("  https://mhasanm828.github.io/bm-college-results-2025/%s/" % slug)
+        print("Search page finds it too, once the home card is live.")
+    except urllib.error.HTTPError as e:
+        print("GitHub push failed: %s" % e)
+        print("Nothing was changed on the website. Check the token and")
+        print("your internet, then try again.")
+    except (urllib.error.URLError, OSError) as e:
+        print("Could not reach GitHub: %s" % e)
+
+
 def show_menu():
     print("")
     print("MENU")
@@ -563,6 +847,7 @@ def show_menu():
     print("  3 = Refresh data (re-download all results)")
     print("  4 = Save a result YOU checked on the portal")
     print("  5 = Update ONE department (number or name) + status")
+    print("  6 = Push a FINISHED department to the website")
     print("  0 = Exit")
     print("")
 
