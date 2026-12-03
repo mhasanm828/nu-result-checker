@@ -18,6 +18,7 @@ Menu:
     1 = Check all students from students.txt (batch)
     2 = Single lookup (type roll,reg)
     3 = Refresh data (re-download all results.json)
+    4 = Save a result YOU checked on the portal (manual entry)
     0 = Exit
 
 students.txt format — one student per line:
@@ -315,12 +316,166 @@ def check_single():
         print(format_result(data, st))
 
 
+# slug -> (English subject name, subject code)
+SUBJECTS = {
+    "marketing": ("Marketing", "23"),
+    "bangla": ("Bengali", "10"),
+    "english": ("English", "11"),
+    "accounting": ("Accounting", "25"),
+    "management": ("Management", "26"),
+    "economics": ("Economics", "22"),
+    "social-work": ("Social Work", "21"),
+    "islamic-history": ("Islamic History & Culture", "16"),
+    "sociology": ("Sociology", "20"),
+    "political-science": ("Political Science", "19"),
+    "history": ("History", "15"),
+    "zoology": ("Zoology", "31"),
+    "soil-science": ("Soil Science", "33"),
+    "philosophy": ("Philosophy", "17"),
+    "botany": ("Botany", "30"),
+    "finance-banking": ("Finance & Banking", "24"),
+    "chemistry": ("Chemistry", "28"),
+    "physics": ("Physics", "27"),
+    "islamic-studies": ("Islamic Studies", "18"),
+    "statistics": ("Statistics", "36"),
+    "sanskrit": ("Sanskrit", "13"),
+}
+
+
+def compute_gpa(grades):
+    """Mean grade points over graded papers. Absent is excluded.
+    Returns None when no paper has a grade (all Absent)."""
+    total = 0.0
+    count = 0
+    for g in grades:
+        pts = GRADE_POINTS.get(g["grade"])
+        if pts is None:
+            continue
+        total += pts
+        count += 1
+    if count == 0:
+        return None
+    return round(total / count, 2)
+
+
+def load_subject_file(slug):
+    """Load data/<slug>.txt (or .json) if it exists, else None."""
+    for ext in (".txt", ".json"):
+        path = os.path.join(DATA_DIR, slug + ext)
+        if os.path.isfile(path):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    return json.load(f)
+            except (OSError, ValueError):
+                return None
+    return None
+
+
+def save_subject_file(slug, data):
+    os.makedirs(DATA_DIR, exist_ok=True)
+    path = os.path.join(DATA_DIR, slug + ".txt")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+    return path
+
+
+def add_manual():
+    """Menu 4 — save a result YOU checked on result.nu.ac.bd.
+
+    Workflow: check the student on the portal in your phone browser,
+    then type exactly what the sheet shows here. The tool computes the
+    GPA the same way as the website and saves the student into
+    data/<subject>.txt. Send that file to Muse to push it to GitHub.
+    NEVER invent a grade — copy only what the portal sheet shows.
+    """
+    print("Save a result you checked on the portal.")
+    print("Subjects: " + ", ".join(sorted(SUBJECTS)))
+    slug = input("Subject (example: sociology): ").strip().lower()
+    if slug not in SUBJECTS:
+        print("Unknown subject. Use one of: " + ", ".join(sorted(SUBJECTS)))
+        return
+    name_en, code = SUBJECTS[slug]
+    stype = input("Type: REG, IRR or IMP? ").strip().upper()
+    if stype not in ("REG", "IRR", "IMP"):
+        print("Type must be REG, IRR or IMP.")
+        return
+    session = input("Session year (example: 2024-25): ").strip()
+    if not session:
+        session = "2024-25"
+    roll = input("Exam Roll: ").strip()
+    reg = input("Registration No: ").strip()
+    name = input("Name exactly as on the sheet: ").strip()
+    if not (roll and reg and name):
+        print("Roll, Registration No and Name are all required.")
+        return
+    if stype == "IMP":
+        result = "Not shown"
+        print("IMP student: status is Not shown (improvement papers only).")
+    else:
+        result = input("Status (Promoted / Not Promoted / Conditional Promoted): ").strip()
+        if result not in ("Promoted", "Not Promoted", "Conditional Promoted"):
+            print("Status must be Promoted, Not Promoted or Conditional Promoted.")
+            return
+    raw = input("Grades as code:grade,code:grade (example: 8211571:C,8212059:B): ").strip()
+    grades = []
+    for part in raw.split(","):
+        part = part.strip()
+        if not part or ":" not in part:
+            continue
+        c, g = part.split(":", 1)
+        grades.append({"code": c.strip(), "grade": g.strip()})
+    if not grades:
+        print("No grades entered. Nothing saved.")
+        return
+    bad = [g["grade"] for g in grades if g["grade"] not in GRADE_POINTS]
+    if bad:
+        print("Unknown grade(s): %s. Use A+, A, A-, B+, B, B-, C+, C, D, Fail, Absent." % ", ".join(bad))
+        return
+    partial = (stype == "IMP")
+    gpa = compute_gpa(grades)
+    failed = [g["code"] for g in grades if g["grade"] == "Fail"]
+    absent = [g["code"] for g in grades if g["grade"] == "Absent"]
+    notes = ""
+    if partial:
+        notes = "IMP - improvement papers only; status not shown on sheet"
+    elif absent:
+        notes = "Absent: " + ",".join(absent)
+    data = load_subject_file(slug)
+    if data is None:
+        from datetime import date
+        data = {"meta": {"exam": "Honours Part-1 Examination 2025",
+                         "subject": "%s (%s)" % (name_en, code),
+                         "college": "Govt. B.M. College, Barishal (1101)",
+                         "total": 0, "loaded": 0, "sample": False,
+                         "generated": date.today().isoformat(),
+                         "source": "result.nu.ac.bd"},
+                "students": []}
+    students = data.get("students", [])
+    # Replace the same roll if it is already saved, else append.
+    students = [s for s in students if str(s.get("roll")) != str(roll)]
+    student = {"sl": len(students) + 1, "roll": roll, "reg": reg,
+               "name": name, "session": "%s/%s" % (session, stype),
+               "result": result, "gpa": gpa, "partial": partial,
+               "failed": failed, "grades": grades, "notes": notes,
+               "error": ""}
+    students.append(student)
+    data["students"] = students
+    data["meta"]["loaded"] = len(students)
+    path = save_subject_file(slug, data)
+    print("")
+    print("SAVED to %s (%d students in this subject now)." % (path, len(students)))
+    print("Send this file to Muse and it will be pushed to GitHub.")
+    print("")
+    print(format_result(data, student))
+
+
 def show_menu():
     print("")
     print("MENU")
     print("  1 = Check all from students.txt (batch)")
     print("  2 = Single lookup (type roll,reg)")
     print("  3 = Refresh data (re-download all results)")
+    print("  4 = Save a result YOU checked on the portal")
     print("  0 = Exit")
     print("")
 
@@ -340,11 +495,13 @@ def main():
             check_single()
         elif choice == "3":
             refresh_data()
+        elif choice == "4":
+            add_manual()
         elif choice == "0":
             print("Goodbye.")
             break
         else:
-            print("Wrong choice. Enter 1, 2, 3 or 0.")
+            print("Wrong choice. Enter 1, 2, 3, 4 or 0.")
 
 
 if __name__ == "__main__":
