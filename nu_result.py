@@ -5,7 +5,11 @@ Looks up NU Honours 1st Year 2025 results (Govt. B.M. College, Barishal)
 by Exam Roll + Registration No.
 
 Data source: https://mhasanm828.github.io/bm-college-results-2025/
-(per-subject results.json files, downloaded and cached locally).
+(per-subject results.json files). The repo also bundles ALL published
+subjects' data as .txt files in the data/ folder (same JSON content),
+so the tool works offline right after git clone — no download needed.
+New subjects appear on the website as they are published — run menu
+3 (Refresh data) to get the newest data.
 
 Usage:
     python nu_result.py
@@ -130,14 +134,16 @@ def refresh_data():
 
 
 def load_cache():
-    """Load all cached subjects. Returns (subjects, by_reg, by_roll)."""
+    """Load all cached subjects. Returns (subjects, by_reg, by_roll).
+    Reads both .json (downloaded by Refresh) and .txt files bundled
+    in the repo's data/ folder (same JSON content, .txt extension)."""
     subjects = []
     by_reg = {}
     by_roll = {}
     if not os.path.isdir(DATA_DIR):
         return subjects, by_reg, by_roll
     for fname in sorted(os.listdir(DATA_DIR)):
-        if not fname.endswith(".json"):
+        if not fname.endswith((".json", ".txt")):
             continue
         try:
             with open(os.path.join(DATA_DIR, fname), encoding="utf-8") as f:
