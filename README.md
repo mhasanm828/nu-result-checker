@@ -31,6 +31,15 @@ Copy ONLY what the sheet shows. Never invent a grade. If the portal
 says "Registration not found", try again 2-3 times — the message is
 flaky and the same student is often found on retry.
 
+## Update one department (menu 5)
+
+Press **5** and type the department number (like `20`) or name
+(like `sociology`). The tool downloads that one department from the
+website if it is published there, then shows the full status table —
+saved students vs roll-sheet total for all 21 departments, so you
+can see what is done and what is left. Your manually saved results
+(menu 4) are never deleted by this.
+
 ```bash
 pkg install python git -y
 git clone https://github.com/mhasanm828/nu-result-checker.git
