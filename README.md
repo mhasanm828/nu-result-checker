@@ -5,9 +5,11 @@ by Exam Roll + Registration No., right from Termux.
 
 Data comes from the results website:
 https://mhasanm828.github.io/bm-college-results-2025/
-The tool downloads the per-subject result files once and searches them
-offline. New subjects appear on the website as they are published —
-run menu **3 (Refresh data)** to get them.
+All published subjects' data is ALSO bundled in this repo as `.txt`
+files in the `data/` folder (same content as the website files), so
+the tool works offline right after `git clone` — no download needed.
+New subjects appear on the website as they are published — run menu
+**3 (Refresh data)** to get the newest data.
 
 ## Install (Termux)
 
