@@ -1,0 +1,4 @@
+# GitHub token for menu 6 (push to the website). Saved only on your phone.
+# NEVER commit or share this file — it can write to your GitHub repos.
+.github_token
+__pycache__/
