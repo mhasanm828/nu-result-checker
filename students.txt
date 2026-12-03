@@ -1,0 +1,5 @@
+# NU Result Checker - students list
+# One student per line: roll,reg
+# Example: 5057157,24223043888
+# Lines starting with # are ignored. Blank lines are ignored.
+# Add your students below, then run: python nu_result.py  ->  menu 1
