@@ -31,6 +31,28 @@ Copy ONLY what the sheet shows. Never invent a grade. If the portal
 says "Registration not found", try again 2-3 times — the message is
 flaky and the same student is often found on retry.
 
+## Push a finished department to the website (menu 6)
+
+You extract results one by one (menu 4 saves them into the same JSON
+format as the website). When a department is done, press **6** and
+type the department number (like `20`) or name (like `sociology`).
+The tool pushes 3 things to the website repo:
+
+- `<slug>/results.json` — the data
+- `<slug>/index.html` — the subject page (built from the template)
+- `index.html` — the home page card turned live
+
+Then anyone can find the results on the website and in search. The
+page goes live about a minute after the push. If the department is
+not complete yet, the tool asks before pushing it as partial.
+
+**First time only — create a GitHub token:** github.com → your
+photo → Settings → Developer settings → Personal access tokens
+(classic) → Generate new token (classic) → check `repo` → Generate
+→ copy the token (starts with `ghp_`). Paste it when menu 6 asks.
+It is saved ONLY on this phone in `.github_token` — never share that
+file with anyone. The tool checks the token before pushing anything.
+
 ## Update one department (menu 5)
 
 Press **5** and type the department number (like `20`) or name
